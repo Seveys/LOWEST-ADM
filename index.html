@@ -344,11 +344,7 @@
 
 <script>
 
-const ESI = "https://esi.evetech.net/latest";
-
-const HEADERS = {
-    "Accept": "application/json"
-};
+const ESI = "https://evetech.net";
 
 let systems = [];
 let sortConfig = {
@@ -365,11 +361,11 @@ async function resolveNames(ids) {
         const chunk = uniqueIds.slice(i, i + 1000);
 
         const response = await fetch(
-            `${ESI}/universe/names/`,
+            `${ESI}/universe/names/?datasource=tranquility`,
             {
                 method: "POST",
                 headers: {
-                    ...HEADERS,
+                    "Accept": "application/json",
                     "Content-Type": "application/json"
                 },
                 body: JSON.stringify(chunk)
@@ -387,44 +383,6 @@ async function resolveNames(ids) {
     }
 
     return nameMap;
-}
-
-// Fetch /sovereignty/map/ and /sovereignty/structures/ in parallel so no claimed systems or ADMs are missed
-async function fetchSovereigntyData() {
-    const [mapResp, structResp] = await Promise.all([
-        fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS }),
-        fetch(`${ESI}/sovereignty/structures/`, { headers: HEADERS })
-    ]);
-
-    if (!mapResp.ok) {
-        throw new Error(`ESI /sovereignty/map/ returned HTTP ${mapResp.status}.`);
-    }
-
-    const mapData = await mapResp.json();
-    const structAdmBySystem = new Map();
-
-    if (structResp.ok) {
-        const structData = await structResp.json();
-        structData.forEach(st => {
-            if (typeof st.vulnerability_occupancy_level === "number") {
-                structAdmBySystem.set(st.solar_system_id, st.vulnerability_occupancy_level);
-            }
-        });
-    }
-
-    return mapData
-        .filter(sys => sys.alliance_id != null)
-        .map(sys => {
-            const adm = typeof sys.vulnerability_occupancy_level === "number"
-                ? sys.vulnerability_occupancy_level
-                : (structAdmBySystem.get(sys.system_id) ?? null);
-
-            return {
-                systemId: sys.system_id,
-                allianceId: sys.alliance_id,
-                adm: adm
-            };
-        });
 }
 
 // Main scan for all claimed sovereignty systems
@@ -450,13 +408,35 @@ async function scanSystems() {
     `;
 
     try {
-        status.textContent = "Downloading sovereignty map & structures...";
+        if (window.location.protocol === "file:") {
+            status.textContent = "Note: Running from file:// may be blocked by browser CORS. Downloading sovereignty map...";
+        } else {
+            status.textContent = "Downloading sovereignty map...";
+        }
 
-        const rawSov = await fetchSovereigntyData();
+        const mapResp = await fetch(`${ESI}/sovereignty/map/?datasource=tranquility`, {
+            headers: { "Accept": "application/json" }
+        });
 
-        const claimedSov = rawSov.filter(sys =>
-            targetAllianceId === null || sys.allianceId === targetAllianceId
-        );
+        if (!mapResp.ok) {
+            throw new Error(`ESI /sovereignty/map/ returned HTTP ${mapResp.status}.`);
+        }
+
+        const mapData = await mapResp.json();
+
+        // Filter for all claimed systems (or matching target alliance)
+        const claimedSov = mapData
+            .filter(sys =>
+                sys.alliance_id != null &&
+                (targetAllianceId === null || sys.alliance_id === targetAllianceId)
+            )
+            .map(sys => ({
+                systemId: sys.system_id,
+                allianceId: sys.alliance_id,
+                adm: typeof sys.vulnerability_occupancy_level === "number"
+                    ? sys.vulnerability_occupancy_level
+                    : null
+            }));
 
         if (claimedSov.length === 0) {
             status.textContent = "No claimed sovereignty systems found for that filter.";
@@ -487,11 +467,14 @@ async function scanSystems() {
 
     } catch (error) {
         console.error(error);
-        status.textContent = "Error: " + error.message;
+        const hint = window.location.protocol === "file:"
+            ? " (Tip: Serve via http://localhost instead of opening as file://)"
+            : "";
+        status.textContent = `Error: ${error.message}${hint}`;
         document.getElementById("results").innerHTML = `
             <tr>
                 <td colspan="3" class="empty">
-                    Unable to retrieve ESI data (${escapeHTML(error.message)}).
+                    Unable to retrieve ESI data (${escapeHTML(error.message)}).${escapeHTML(hint)}
                 </td>
             </tr>
         `;
