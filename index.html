@@ -32,7 +32,7 @@
     }
 
     .container {
-        max-width: 1050px;
+        max-width: 1100px;
         margin: auto;
     }
 
@@ -192,6 +192,7 @@
     .adm-med { color: var(--yellow); }
     .adm-high { color: var(--orange); }
     .adm-max { color: var(--red); }
+    .adm-na { color: var(--muted); font-weight: normal; }
 
     .empty {
         text-align: center;
@@ -343,7 +344,7 @@
 
 <script>
 
-const ESI = "https://esi.evetech.net/latest";
+const ESI = "https://evetech.net";
 
 const HEADERS = {
     "Accept": "application/json"
@@ -388,6 +389,38 @@ async function resolveNames(ids) {
     return nameMap;
 }
 
+// Fetch from Equinox /sovereignty/systems/ first, fallback to /sovereignty/map/
+async function fetchSovereigntyData() {
+    const equinoxResp = await fetch(`${ESI}/sovereignty/systems/`, { headers: HEADERS });
+    if (equinoxResp.ok) {
+        const data = await equinoxResp.json();
+        return data.map(sys => {
+            const admObj = sys.activity_defense_multiplier;
+            const admVal = typeof admObj === "number"
+                ? admObj
+                : (admObj && typeof admObj.total === "number" ? admObj.total : null);
+            return {
+                systemId: sys.system_id,
+                allianceId: sys.alliance_id ?? sys.owner?.alliance_id ?? null,
+                adm: admVal
+            };
+        });
+    }
+
+    const legacyResp = await fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS });
+    if (!legacyResp.ok) {
+        throw new Error("Could not download sovereignty data from ESI.");
+    }
+    const legacyData = await legacyResp.json();
+    return legacyData.map(sys => ({
+        systemId: sys.system_id,
+        allianceId: sys.alliance_id ?? null,
+        adm: typeof sys.vulnerability_occupancy_level === "number"
+            ? sys.vulnerability_occupancy_level
+            : null
+    }));
+}
+
 // Main scan for all claimed sovereignty systems
 async function scanSystems() {
     const button = document.getElementById("scanButton");
@@ -406,30 +439,23 @@ async function scanSystems() {
 
     document.getElementById("results").innerHTML = `
         <tr>
-            <td colspan="3" class="empty">Fetching sovereignty map...</td>
+            <td colspan="3" class="empty">Fetching sovereignty data...</td>
         </tr>
     `;
 
     try {
-        status.textContent = "Downloading sovereignty map...";
+        status.textContent = "Downloading sovereignty data...";
 
-        const response = await fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS });
-        if (!response.ok) {
-            throw new Error("Could not download sovereignty map.");
-        }
+        const rawSov = await fetchSovereigntyData();
 
-        const sovData = await response.json();
-
-        // Filter for all claimed systems (or matching target alliance)
-        const claimedSov = sovData.filter(sys =>
-            sys.alliance_id !== undefined &&
-            sys.alliance_id !== null &&
-            typeof sys.vulnerability_occupancy_level === "number" &&
-            (targetAllianceId === null || sys.alliance_id === targetAllianceId)
+        // Include all claimed systems even if ADM is null/missing
+        const claimedSov = rawSov.filter(sys =>
+            sys.allianceId !== null &&
+            (targetAllianceId === null || sys.allianceId === targetAllianceId)
         );
 
         if (claimedSov.length === 0) {
-            status.textContent = "No matching sovereignty systems found.";
+            status.textContent = "No claimed sovereignty systems found.";
             renderTable();
             return;
         }
@@ -438,18 +464,18 @@ async function scanSystems() {
 
         const ids = [];
         claimedSov.forEach(sys => {
-            ids.push(sys.system_id);
-            ids.push(sys.alliance_id);
+            ids.push(sys.systemId);
+            ids.push(sys.allianceId);
         });
 
         const names = await resolveNames(ids);
 
         systems = claimedSov.map(sys => ({
-            systemId: sys.system_id,
-            allianceId: sys.alliance_id,
-            systemName: names[sys.system_id] || String(sys.system_id),
-            allianceName: names[sys.alliance_id] || String(sys.alliance_id),
-            adm: sys.vulnerability_occupancy_level
+            systemId: sys.systemId,
+            allianceId: sys.allianceId,
+            systemName: names[sys.systemId] || String(sys.systemId),
+            allianceName: names[sys.allianceId] || String(sys.allianceId),
+            adm: sys.adm
         }));
 
         status.textContent = `Scan complete (${systems.length} total SOV systems loaded). Last updated: ${new Date().toLocaleTimeString()}`;
@@ -480,7 +506,6 @@ function setSort(key) {
         sortConfig.direction = "asc";
     }
 
-    // Update header arrows
     ["systemName", "allianceName", "adm"].forEach(col => {
         const el = document.getElementById(`sort-${col}`);
         if (col === sortConfig.key) {
@@ -493,12 +518,17 @@ function setSort(key) {
     renderTable();
 }
 
-// Color coding based on ADM level
 function getAdmClass(adm) {
+    if (adm === null) return "adm-na";
     if (adm <= 1.5) return "adm-low";
     if (adm < 3.0) return "adm-med";
     if (adm < 4.5) return "adm-high";
     return "adm-max";
+}
+
+function formatAdm(adm) {
+    if (adm === null) return "N/A";
+    return Number.isInteger(adm * 10) ? adm.toFixed(1) : adm.toFixed(2);
 }
 
 // Filter, sort, update stats, and render rows
@@ -510,31 +540,31 @@ function renderTable() {
     const maxAdmVal = parseFloat(document.getElementById("maxAdm").value);
 
     const filtered = systems.filter(sys => {
-        // Text search
         const matchesText =
             sys.systemName.toLowerCase().includes(query) ||
             sys.allianceName.toLowerCase().includes(query);
         if (!matchesText) return false;
 
-        // Preset dropdown filter
-        if (admPreset === "1.0" && sys.adm !== 1.0) return false;
-        if (admPreset === "low" && (sys.adm < 1.0 || sys.adm >= 2.0)) return false;
-        if (admPreset === "med" && (sys.adm < 2.0 || sys.adm >= 4.0)) return false;
-        if (admPreset === "high" && sys.adm < 4.0) return false;
+        if (admPreset !== "all") {
+            if (sys.adm === null) return false;
+            if (admPreset === "1.0" && Math.abs(sys.adm - 1.0) > 0.001) return false;
+            if (admPreset === "low" && (sys.adm < 1.0 || sys.adm >= 2.0)) return false;
+            if (admPreset === "med" && (sys.adm < 2.0 || sys.adm >= 4.0)) return false;
+            if (admPreset === "high" && sys.adm < 4.0) return false;
+        }
 
-        // Min / Max numeric filters
-        if (!isNaN(minAdmVal) && sys.adm < minAdmVal) return false;
-        if (!isNaN(maxAdmVal) && sys.adm > maxAdmVal) return false;
+        if (!isNaN(minAdmVal) && (sys.adm === null || sys.adm < minAdmVal)) return false;
+        if (!isNaN(maxAdmVal) && (sys.adm === null || sys.adm > maxAdmVal)) return false;
 
         return true;
     });
 
-    // Sort filtered results
     filtered.sort((a, b) => {
         let comparison = 0;
         if (sortConfig.key === "adm") {
-            comparison = a.adm - b.adm;
-            // Secondary alphabetical sort when ADMs tie
+            const valA = a.adm ?? Infinity;
+            const valB = b.adm ?? Infinity;
+            comparison = valA - valB;
             if (comparison === 0) {
                 comparison = a.systemName.localeCompare(b.systemName);
             }
@@ -544,13 +574,13 @@ function renderTable() {
         return sortConfig.direction === "asc" ? comparison : -comparison;
     });
 
-    // Update live summary cards based on filtered view
     document.getElementById("totalSystems").textContent = filtered.length;
     document.getElementById("totalAlliances").textContent =
         new Set(filtered.map(s => s.allianceId)).size;
 
-    const avgAdm = filtered.length > 0
-        ? (filtered.reduce((sum, s) => sum + s.adm, 0) / filtered.length).toFixed(2)
+    const validAdms = filtered.filter(s => s.adm !== null);
+    const avgAdm = validAdms.length > 0
+        ? (validAdms.reduce((sum, s) => sum + s.adm, 0) / validAdms.length).toFixed(2)
         : "0.0";
     document.getElementById("avgAdm").textContent = avgAdm;
 
@@ -565,12 +595,11 @@ function renderTable() {
         return;
     }
 
-    // Format ADM cleanly (e.g. 1.0, 2.5, 4.35)
     tbody.innerHTML = filtered.map(sys => `
         <tr>
             <td>
                 <a
-                    href="https://evemaps.dotlan.net/system/${encodeURIComponent(sys.systemName)}"
+                    href="https://dotlan.net{encodeURIComponent(sys.systemName)}"
                     target="_blank"
                     rel="noopener noreferrer"
                 >
@@ -580,7 +609,7 @@ function renderTable() {
 
             <td>
                 <a
-                    href="https://evemaps.dotlan.net/alliance/${encodeURIComponent(sys.allianceName)}"
+                    href="https://dotlan.net{encodeURIComponent(sys.allianceName)}"
                     target="_blank"
                     rel="noopener noreferrer"
                 >
@@ -589,7 +618,7 @@ function renderTable() {
             </td>
 
             <td class="adm ${getAdmClass(sys.adm)}">
-                ${Number.isInteger(sys.adm * 10) ? sys.adm.toFixed(1) : sys.adm.toFixed(2)}
+                ${formatAdm(sys.adm)}
             </td>
         </tr>
     `).join("");
