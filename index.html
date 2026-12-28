@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EVE Online - Sovereignty & ADM Scanner</title>
+<title>EVE Online - Sovereignty, ADM & Timer Scanner</title>
 
 <style>
     :root {
@@ -32,7 +32,7 @@
     }
 
     .container {
-        max-width: 1100px;
+        max-width: 1320px;
         margin: auto;
     }
 
@@ -69,17 +69,17 @@
         color: var(--text);
         border: 1px solid var(--border);
         border-radius: 6px;
-        padding: 12px;
+        padding: 11px 12px;
         font-size: 14px;
     }
 
     input {
         flex: 1;
-        min-width: 200px;
+        min-width: 180px;
     }
 
     select {
-        min-width: 170px;
+        min-width: 160px;
         cursor: pointer;
     }
 
@@ -87,10 +87,17 @@
         background: var(--accent);
         color: #10151d;
         border: none;
-        padding: 12px 20px;
+        padding: 11px 18px;
         border-radius: 6px;
         cursor: pointer;
         font-weight: bold;
+        font-size: 14px;
+    }
+
+    button.secondary {
+        background: transparent;
+        color: var(--accent);
+        border: 1px solid var(--accent);
     }
 
     button:hover {
@@ -124,6 +131,14 @@
         color: var(--accent);
     }
 
+    .stat-number.alert {
+        color: var(--red);
+    }
+
+    .stat-number.vuln {
+        color: var(--orange);
+    }
+
     .stat-label {
         color: var(--muted);
         font-size: 12px;
@@ -154,6 +169,7 @@
         padding: 14px 12px;
         cursor: pointer;
         user-select: none;
+        white-space: nowrap;
     }
 
     th:hover {
@@ -162,13 +178,14 @@
 
     .sort-indicator {
         display: inline-block;
-        margin-left: 6px;
+        margin-left: 5px;
         color: var(--accent);
     }
 
     td {
-        padding: 14px 12px;
+        padding: 13px 12px;
         border-bottom: 1px solid var(--border);
+        vertical-align: middle;
     }
 
     tr:hover td {
@@ -182,6 +199,43 @@
 
     a:hover {
         text-decoration: underline;
+    }
+
+    .badge {
+        display: inline-block;
+        padding: 3px 8px;
+        border-radius: 4px;
+        font-size: 12px;
+        background: rgba(255,255,255,0.06);
+        color: var(--text);
+        white-space: nowrap;
+    }
+
+    .badge-campaign {
+        background: rgba(224, 82, 82, 0.18);
+        border: 1px solid rgba(224, 82, 82, 0.55);
+        color: #ff8080;
+        font-weight: bold;
+    }
+
+    .badge-vuln {
+        background: rgba(224, 130, 68, 0.18);
+        border: 1px solid rgba(224, 130, 68, 0.55);
+        color: #ffaa6e;
+        font-weight: bold;
+    }
+
+    .badge-soon {
+        background: rgba(224, 183, 93, 0.15);
+        border: 1px solid rgba(224, 183, 93, 0.45);
+        color: var(--yellow);
+    }
+
+    .timer-sub {
+        display: block;
+        color: var(--muted);
+        font-size: 11px;
+        margin-top: 4px;
     }
 
     .adm {
@@ -224,9 +278,9 @@
 <div class="container">
 
     <header>
-        <h1>⚔ EVE Online Sovereignty & ADM Scanner</h1>
+        <h1>⚔ EVE Online Sovereignty, ADM & Timer Scanner</h1>
         <div class="subtitle">
-            Scan, filter, and sort all claimed sovereignty systems across New Eden.
+            Live claimed sovereignty across New Eden with Region, Coalition, ADM, Vulnerability Windows, and active Entosis campaigns.
         </div>
     </header>
 
@@ -235,11 +289,15 @@
             <input
                 id="allianceId"
                 type="number"
-                placeholder="Alliance ID (leave empty for all New Eden)"
+                placeholder="Alliance ID (optional — leave empty for all New Eden)"
             >
 
             <button id="scanButton" onclick="scanSystems()">
                 Scan All SOV
+            </button>
+
+            <button id="exportButton" class="secondary" onclick="exportCSV()" disabled>
+                Export CSV
             </button>
         </div>
 
@@ -252,6 +310,16 @@
         <div class="stat">
             <div class="stat-number" id="totalSystems">0</div>
             <div class="stat-label">MATCHING SYSTEMS</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-number alert" id="activeCampaignsCount">0</div>
+            <div class="stat-label">ACTIVE / UPCOMING CAMPAIGNS</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-number vuln" id="vulnNowCount">0</div>
+            <div class="stat-label">VULNERABLE NOW</div>
         </div>
 
         <div class="stat">
@@ -271,9 +339,24 @@
             <input
                 id="search"
                 type="text"
-                placeholder="Search system or alliance name..."
+                placeholder="Search system, region, coalition, or alliance..."
                 oninput="renderTable()"
             >
+
+            <select id="timerFilter" onchange="renderTable()">
+                <option value="all">All Timer States</option>
+                <option value="campaign">Active / Scheduled Campaign</option>
+                <option value="vuln_now">Vulnerable Now</option>
+                <option value="vuln_soon">Vulnerable Within 2h</option>
+            </select>
+
+            <select id="regionFilter" onchange="renderTable()">
+                <option value="all">All Regions</option>
+            </select>
+
+            <select id="coalitionFilter" onchange="renderTable()">
+                <option value="all">All Coalitions</option>
+            </select>
 
             <select id="admFilter" onchange="renderTable()">
                 <option value="all">All ADM Levels</option>
@@ -289,8 +372,8 @@
                 step="0.1"
                 min="1.0"
                 max="6.0"
-                placeholder="Min ADM (e.g. 1.0)"
-                style="max-width: 150px;"
+                placeholder="Min ADM"
+                style="max-width: 105px;"
                 oninput="renderTable()"
             >
 
@@ -300,8 +383,8 @@
                 step="0.1"
                 min="1.0"
                 max="6.0"
-                placeholder="Max ADM (e.g. 6.0)"
-                style="max-width: 150px;"
+                placeholder="Max ADM"
+                style="max-width: 105px;"
                 oninput="renderTable()"
             >
         </div>
@@ -313,18 +396,27 @@
                         <th onclick="setSort('systemName')">
                             System <span class="sort-indicator" id="sort-systemName"></span>
                         </th>
+                        <th onclick="setSort('regionName')">
+                            Region <span class="sort-indicator" id="sort-regionName"></span>
+                        </th>
+                        <th onclick="setSort('coalition')">
+                            Coalition <span class="sort-indicator" id="sort-coalition"></span>
+                        </th>
                         <th onclick="setSort('allianceName')">
                             Alliance <span class="sort-indicator" id="sort-allianceName"></span>
                         </th>
                         <th onclick="setSort('adm')">
                             ADM <span class="sort-indicator" id="sort-adm">▲</span>
                         </th>
+                        <th onclick="setSort('timerPriority')">
+                            Entosis / Vulnerability Window (EVE UTC) <span class="sort-indicator" id="sort-timerPriority"></span>
+                        </th>
                     </tr>
                 </thead>
 
                 <tbody id="results">
                     <tr>
-                        <td colspan="3" class="empty">
+                        <td colspan="6" class="empty">
                             Click "Scan All SOV" to begin.
                         </td>
                     </tr>
@@ -344,15 +436,104 @@
 
 <script>
 
-const ESI = "https://evetech.net";
+const ESI = "https://esi.evetech.net/latest";
+const CACHE_KEY = "eve_sov_region_cache_v1";
+
+// Major Null-Sec Coalition Alliance IDs
+const ALLIANCE_COALITIONS = {
+    // The Imperium
+    1354830081: "The Imperium", // Goonswarm Federation
+    99009163: "The Imperium",   // Dracarys.
+    99003214: "The Imperium",   // Brave Collective
+    99001969: "The Imperium",   // Tactical Narcotics Team
+    99009331: "The Imperium",   // Sigma Grindset
+    99010549: "The Imperium",   // Get Off My Lawn
+    99011223: "The Imperium",   // Fanatic Legion.
+    99008809: "The Imperium",   // We Form V0LTA
+
+    // Winter Coalition
+    99003581: "Winter Coalition", // Fraternity.
+    99009289: "Winter Coalition", // Lord of Worlds Alliance
+    99010931: "Winter Coalition", // Caladrius Alliance
+    99011328: "Winter Coalition", // Azure Citizen
+    99010140: "Winter Coalition", // Sibling Rivalry
+
+    // PanFam
+    99005338: "PanFam", // Pandemic Horde
+    386292982: "PanFam", // Pandemic Legion
+    1727758877: "PanFam", // Northern Coalition.
+    99007203: "PanFam", // Slyce
+    99006406: "PanFam", // Reckless Contingency
+
+    // The Initiative.
+    1900696668: "The Initiative.", // The Initiative.
+    99010412: "The Initiative.",   // I.N.I.T. Associates
+
+    // Phoenix Coalition
+    99008425: "Phoenix Coalition", // Synodic
+    99011162: "Phoenix Coalition", // Shadow Ultimatum
+    99009805: "Phoenix Coalition", // Black Rose.
+    99006690: "Phoenix Coalition", // Out of the Blue.
+
+    // Independent / Other Blocs
+    1411711376: "Red Menace",       // Red Alliance
+    99005065: "Imperium / Sibs",    // Brothers of Tangra
+    498125261: "Legacy / Test",     // Test Alliance Please Ignore
+    933731581: "Provi-Bloc",        // Curatores Veritatis Alliance
+    99004425: "OnlyFleets.",        // OnlyFleets.
+    99011978: "Deepwater Hooligans" // Deepwater Hooligans
+};
+
+const CAMPAIGN_EVENT_LABELS = {
+    tcu_defense: "TCU Defense",
+    ihub_defense: "Sov Hub / IHub Defense",
+    station_defense: "Station Defense",
+    station_freeport: "Station Freeport"
+};
 
 let systems = [];
+let filteredCache = [];
 let sortConfig = {
     key: "adm",
     direction: "asc"
 };
 
-// Resolve EVE IDs into names in batches of 1000
+function getCoalition(allianceId) {
+    return ALLIANCE_COALITIONS[allianceId] || "Independent / Other";
+}
+
+function loadRegionCache() {
+    try {
+        return JSON.parse(localStorage.getItem(CACHE_KEY)) || { sysToRegion: {}, regionNames: {} };
+    } catch {
+        return { sysToRegion: {}, regionNames: {} };
+    }
+}
+
+function saveRegionCache(cache) {
+    try {
+        localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+    } catch (e) {
+        console.warn("Could not save region cache to localStorage:", e);
+    }
+}
+
+async function mapWithConcurrency(items, concurrency, fn) {
+    const results = new Array(items.length);
+    let idx = 0;
+
+    async function worker() {
+        while (idx < items.length) {
+            const current = idx++;
+            results[current] = await fn(items[current], current);
+        }
+    }
+
+    const workers = Array.from({ length: Math.min(concurrency, items.length) }, () => worker());
+    await Promise.all(workers);
+    return results;
+}
+
 async function resolveNames(ids) {
     const uniqueIds = [...new Set(ids)].filter(id => Number.isInteger(id) && id > 0);
     const nameMap = {};
@@ -385,9 +566,177 @@ async function resolveNames(ids) {
     return nameMap;
 }
 
-// Main scan for all claimed sovereignty systems
+async function resolveSystemRegions(systemIds, statusEl) {
+    const cache = loadRegionCache();
+    const missingSystems = systemIds.filter(id => !cache.sysToRegion[id]);
+
+    if (missingSystems.length > 0) {
+        statusEl.textContent = `Caching static map regions for ${missingSystems.length} systems (one-time setup)...`;
+
+        const sysToConst = {};
+        const missingConsts = new Set();
+
+        await mapWithConcurrency(missingSystems, 25, async (sysId) => {
+            const resp = await fetch(`${ESI}/universe/systems/${sysId}/?datasource=tranquility`);
+            if (resp.ok) {
+                const data = await resp.json();
+                sysToConst[sysId] = data.constellation_id;
+                missingConsts.add(data.constellation_id);
+            }
+        });
+
+        const constToRegion = {};
+        await mapWithConcurrency([...missingConsts], 25, async (constId) => {
+            const resp = await fetch(`${ESI}/universe/constellations/${constId}/?datasource=tranquility`);
+            if (resp.ok) {
+                const data = await resp.json();
+                constToRegion[constId] = data.region_id;
+            }
+        });
+
+        missingSystems.forEach(sysId => {
+            const cId = sysToConst[sysId];
+            if (cId && constToRegion[cId]) {
+                cache.sysToRegion[sysId] = constToRegion[cId];
+            }
+        });
+
+        const regionIds = [...new Set(Object.values(cache.sysToRegion))];
+        const unresolvedRegions = regionIds.filter(rId => !cache.regionNames[rId]);
+        if (unresolvedRegions.length > 0) {
+            const resolvedRegions = await resolveNames(unresolvedRegions);
+            Object.assign(cache.regionNames, resolvedRegions);
+        }
+
+        saveRegionCache(cache);
+    }
+
+    return cache;
+}
+
+function populateFilterDropdowns() {
+    const regionSelect = document.getElementById("regionFilter");
+    const coalitionSelect = document.getElementById("coalitionFilter");
+
+    const currentRegion = regionSelect.value;
+    const currentCoalition = coalitionSelect.value;
+
+    const regions = [...new Set(systems.map(s => s.regionName))].sort((a, b) => a.localeCompare(b));
+    const coalitions = [...new Set(systems.map(s => s.coalition))].sort((a, b) => a.localeCompare(b));
+
+    regionSelect.innerHTML = `<option value="all">All Regions (${regions.length})</option>` +
+        regions.map(r => `<option value="${escapeHTML(r)}">${escapeHTML(r)}</option>`).join("");
+
+    coalitionSelect.innerHTML = `<option value="all">All Coalitions (${coalitions.length})</option>` +
+        coalitions.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join("");
+
+    if (regions.includes(currentRegion)) regionSelect.value = currentRegion;
+    if (coalitions.includes(currentCoalition)) coalitionSelect.value = currentCoalition;
+}
+
+function formatUtcTime(isoString) {
+    if (!isoString) return "";
+    const d = new Date(isoString);
+    if (isNaN(d.getTime())) return "";
+    const hh = String(d.getUTCHours()).padStart(2, "0");
+    const mm = String(d.getUTCMinutes()).padStart(2, "0");
+    return `${hh}:${mm}`;
+}
+
+function formatDuration(ms) {
+    const absMins = Math.max(0, Math.round(ms / 60000));
+    const hrs = Math.floor(absMins / 60);
+    const mins = absMins % 60;
+    return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
+}
+
+// Compute live status from /sovereignty/campaigns/ and /sovereignty/structures/
+function evaluateSystemTimer(sys, nowMs) {
+    // 1. Check active or scheduled Entosis campaign first
+    if (sys.campaigns && sys.campaigns.length > 0) {
+        // Sort earliest campaign first
+        const camp = [...sys.campaigns].sort((a, b) => new Date(a.start_time) - new Date(b.start_time))[0];
+        const startMs = new Date(camp.start_time).getTime();
+        const eventLabel = CAMPAIGN_EVENT_LABELS[camp.event_type] || camp.event_type || "Entosis Event";
+        const defPct = typeof camp.defender_score === "number" ? Math.round(camp.defender_score * 100) : null;
+        const atkPct = typeof camp.attackers_score === "number" ? Math.round(camp.attackers_score * 100) : null;
+        const scoreText = (defPct !== null && atkPct !== null)
+            ? `Def ${defPct}% vs Atk ${atkPct}%`
+            : "";
+
+        if (startMs <= nowMs) {
+            return {
+                state: "campaign_active",
+                priority: 1,
+                badgeClass: "badge-campaign",
+                badgeText: `⚔ ACTIVE CAMPAIGN`,
+                subText: `${eventLabel}${scoreText ? " • " + scoreText : ""}`,
+                csvText: `ACTIVE CAMPAIGN (${eventLabel} ${scoreText})`.trim()
+            };
+        } else {
+            return {
+                state: "campaign_upcoming",
+                priority: 2,
+                badgeClass: "badge-campaign",
+                badgeText: `⏳ NODE SPAWN IN ${formatDuration(startMs - nowMs)}`,
+                subText: `${eventLabel} at ${formatUtcTime(camp.start_time)} UTC`,
+                csvText: `UPCOMING CAMPAIGN (${eventLabel} at ${formatUtcTime(camp.start_time)} UTC)`
+            };
+        }
+    }
+
+    // 2. Check /sovereignty/structures/ vulnerability window
+    if (sys.vulnStart && sys.vulnEnd) {
+        const startMs = new Date(sys.vulnStart).getTime();
+        const endMs = new Date(sys.vulnEnd).getTime();
+        const windowStr = `${formatUtcTime(sys.vulnStart)} – ${formatUtcTime(sys.vulnEnd)} UTC`;
+
+        if (nowMs >= startMs && nowMs <= endMs) {
+            return {
+                state: "vuln_now",
+                priority: 3,
+                badgeClass: "badge-vuln",
+                badgeText: `🔥 VULNERABLE NOW (${formatDuration(endMs - nowMs)} left)`,
+                subText: `Window: ${windowStr}`,
+                csvText: `VULNERABLE NOW (${windowStr})`
+            };
+        }
+
+        if (startMs > nowMs && (startMs - nowMs) <= 2 * 3600 * 1000) {
+            return {
+                state: "vuln_soon",
+                priority: 4,
+                badgeClass: "badge-soon",
+                badgeText: `⚡ OPENS IN ${formatDuration(startMs - nowMs)}`,
+                subText: `Window: ${windowStr}`,
+                csvText: `OPENS SOON (${windowStr})`
+            };
+        }
+
+        return {
+            state: "reinforced",
+            priority: 5,
+            badgeClass: "",
+            badgeText: `${windowStr}`,
+            subText: startMs > nowMs ? `Opens in ${formatDuration(startMs - nowMs)}` : "Daily vulnerability window",
+            csvText: windowStr
+        };
+    }
+
+    return {
+        state: "unknown",
+        priority: 6,
+        badgeClass: "",
+        badgeText: "No Structure Window",
+        subText: "",
+        csvText: "N/A"
+    };
+}
+
+// Main scan for all claimed sovereignty systems + structures + campaigns
 async function scanSystems() {
     const button = document.getElementById("scanButton");
+    const exportBtn = document.getElementById("exportButton");
     const status = document.getElementById("status");
     const allianceInput = document.getElementById("allianceId").value.trim();
     const targetAllianceId = allianceInput ? Number(allianceInput) : null;
@@ -398,45 +747,83 @@ async function scanSystems() {
     }
 
     button.disabled = true;
+    exportBtn.disabled = true;
     button.textContent = "Scanning...";
     systems = [];
 
     document.getElementById("results").innerHTML = `
         <tr>
-            <td colspan="3" class="empty">Fetching sovereignty data from ESI...</td>
+            <td colspan="6" class="empty">Fetching sovereignty map, structures, and active campaigns from ESI...</td>
         </tr>
     `;
 
     try {
-        if (window.location.protocol === "file:") {
-            status.textContent = "Note: Running from file:// may be blocked by browser CORS. Downloading sovereignty map...";
-        } else {
-            status.textContent = "Downloading sovereignty map...";
-        }
+        status.textContent = "Downloading live sovereignty map, structure timers & Entosis campaigns...";
 
-        const mapResp = await fetch(`${ESI}/sovereignty/map/?datasource=tranquility`, {
-            headers: { "Accept": "application/json" }
-        });
+        const [mapResp, structResp, campResp] = await Promise.all([
+            fetch(`${ESI}/sovereignty/map/?datasource=tranquility`, { headers: { "Accept": "application/json" } }),
+            fetch(`${ESI}/sovereignty/structures/?datasource=tranquility`, { headers: { "Accept": "application/json" } }),
+            fetch(`${ESI}/sovereignty/campaigns/?datasource=tranquility`, { headers: { "Accept": "application/json" } })
+        ]);
 
         if (!mapResp.ok) {
             throw new Error(`ESI /sovereignty/map/ returned HTTP ${mapResp.status}.`);
         }
 
         const mapData = await mapResp.json();
+        const structData = structResp.ok ? await structResp.json() : [];
+        const campData = campResp.ok ? await campResp.json() : [];
 
-        // Filter for all claimed systems (or matching target alliance)
+        // Index structures by solar_system_id (keep earliest/active vulnerability window & ADM)
+        const structBySystem = new Map();
+        structData.forEach(st => {
+            const existing = structBySystem.get(st.solar_system_id);
+            if (!existing) {
+                structBySystem.set(st.solar_system_id, {
+                    adm: typeof st.vulnerability_occupancy_level === "number" ? st.vulnerability_occupancy_level : null,
+                    vulnStart: st.vulnerable_start_time || null,
+                    vulnEnd: st.vulnerable_end_time || null
+                });
+            } else {
+                if (existing.adm === null && typeof st.vulnerability_occupancy_level === "number") {
+                    existing.adm = st.vulnerability_occupancy_level;
+                }
+                if (st.vulnerable_start_time && (!existing.vulnStart || new Date(st.vulnerable_start_time) < new Date(existing.vulnStart))) {
+                    existing.vulnStart = st.vulnerable_start_time;
+                    existing.vulnEnd = st.vulnerable_end_time;
+                }
+            }
+        });
+
+        // Index campaigns by solar_system_id
+        const campaignsBySystem = new Map();
+        campData.forEach(c => {
+            if (!campaignsBySystem.has(c.solar_system_id)) {
+                campaignsBySystem.set(c.solar_system_id, []);
+            }
+            campaignsBySystem.get(c.solar_system_id).push(c);
+        });
+
         const claimedSov = mapData
             .filter(sys =>
                 sys.alliance_id != null &&
                 (targetAllianceId === null || sys.alliance_id === targetAllianceId)
             )
-            .map(sys => ({
-                systemId: sys.system_id,
-                allianceId: sys.alliance_id,
-                adm: typeof sys.vulnerability_occupancy_level === "number"
+            .map(sys => {
+                const st = structBySystem.get(sys.system_id);
+                const adm = typeof sys.vulnerability_occupancy_level === "number"
                     ? sys.vulnerability_occupancy_level
-                    : null
-            }));
+                    : (st?.adm ?? null);
+
+                return {
+                    systemId: sys.system_id,
+                    allianceId: sys.alliance_id,
+                    adm: adm,
+                    vulnStart: st?.vulnStart || null,
+                    vulnEnd: st?.vulnEnd || null,
+                    campaigns: campaignsBySystem.get(sys.system_id) || []
+                };
+            });
 
         if (claimedSov.length === 0) {
             status.textContent = "No claimed sovereignty systems found for that filter.";
@@ -444,7 +831,7 @@ async function scanSystems() {
             return;
         }
 
-        status.textContent = `Found ${claimedSov.length} claimed systems. Resolving names...`;
+        status.textContent = `Found ${claimedSov.length} claimed systems (${campData.length} active campaigns). Resolving names...`;
 
         const ids = [];
         claimedSov.forEach(sys => {
@@ -453,27 +840,39 @@ async function scanSystems() {
         });
 
         const names = await resolveNames(ids);
+        const regionCache = await resolveSystemRegions(claimedSov.map(s => s.systemId), status);
 
-        systems = claimedSov.map(sys => ({
-            systemId: sys.systemId,
-            allianceId: sys.allianceId,
-            systemName: names[sys.systemId] || String(sys.systemId),
-            allianceName: names[sys.allianceId] || String(sys.allianceId),
-            adm: sys.adm
-        }));
+        systems = claimedSov.map(sys => {
+            const regionId = regionCache.sysToRegion[sys.systemId];
+            return {
+                systemId: sys.systemId,
+                allianceId: sys.allianceId,
+                systemName: names[sys.systemId] || String(sys.systemId),
+                regionName: (regionId && regionCache.regionNames[regionId]) || "Unknown Region",
+                coalition: getCoalition(sys.allianceId),
+                allianceName: names[sys.allianceId] || String(sys.allianceId),
+                adm: sys.adm,
+                vulnStart: sys.vulnStart,
+                vulnEnd: sys.vulnEnd,
+                campaigns: sys.campaigns
+            };
+        });
 
-        status.textContent = `Scan complete (${systems.length} total SOV systems loaded). Last updated: ${new Date().toLocaleTimeString()}`;
+        populateFilterDropdowns();
+        exportBtn.disabled = false;
+
+        status.textContent = `Scan complete (${systems.length} SOV systems, ${campData.length} active campaigns). Last updated: ${new Date().toLocaleTimeString()}`;
         renderTable();
 
     } catch (error) {
         console.error(error);
         const hint = window.location.protocol === "file:"
-            ? " (Tip: Serve via http://localhost instead of opening as file://)"
+            ? " (Tip: Serve via http://localhost instead of opening directly as file://)"
             : "";
         status.textContent = `Error: ${error.message}${hint}`;
         document.getElementById("results").innerHTML = `
             <tr>
-                <td colspan="3" class="empty">
+                <td colspan="6" class="empty">
                     Unable to retrieve ESI data (${escapeHTML(error.message)}).${escapeHTML(hint)}
                 </td>
             </tr>
@@ -484,7 +883,6 @@ async function scanSystems() {
     }
 }
 
-// Toggle sorting column and direction
 function setSort(key) {
     if (sortConfig.key === key) {
         sortConfig.direction = sortConfig.direction === "asc" ? "desc" : "asc";
@@ -493,7 +891,7 @@ function setSort(key) {
         sortConfig.direction = "asc";
     }
 
-    ["systemName", "allianceName", "adm"].forEach(col => {
+    ["systemName", "regionName", "coalition", "allianceName", "adm", "timerPriority"].forEach(col => {
         const el = document.getElementById(`sort-${col}`);
         if (col === sortConfig.key) {
             el.textContent = sortConfig.direction === "asc" ? "▲" : "▼";
@@ -518,19 +916,39 @@ function formatAdm(adm) {
     return Number.isInteger(adm * 10) ? adm.toFixed(1) : adm.toFixed(2);
 }
 
-// Filter, sort, update stats, and render rows
 function renderTable() {
     const tbody = document.getElementById("results");
     const query = document.getElementById("search").value.toLowerCase().trim();
+    const timerVal = document.getElementById("timerFilter").value;
+    const regionVal = document.getElementById("regionFilter").value;
+    const coalitionVal = document.getElementById("coalitionFilter").value;
     const admPreset = document.getElementById("admFilter").value;
     const minAdmVal = parseFloat(document.getElementById("minAdm").value);
     const maxAdmVal = parseFloat(document.getElementById("maxAdm").value);
 
-    const filtered = systems.filter(sys => {
-        const matchesText =
-            sys.systemName.toLowerCase().includes(query) ||
-            sys.allianceName.toLowerCase().includes(query);
-        if (!matchesText) return false;
+    const nowMs = Date.now();
+
+    const enriched = systems.map(sys => ({
+        ...sys,
+        timerInfo: evaluateSystemTimer(sys, nowMs)
+    }));
+
+    const filtered = enriched.filter(sys => {
+        if (regionVal !== "all" && sys.regionName !== regionVal) return false;
+        if (coalitionVal !== "all" && sys.coalition !== coalitionVal) return false;
+
+        if (timerVal === "campaign" && !sys.timerInfo.state.startsWith("campaign")) return false;
+        if (timerVal === "vuln_now" && sys.timerInfo.state !== "vuln_now") return false;
+        if (timerVal === "vuln_soon" && !["vuln_now", "vuln_soon"].includes(sys.timerInfo.state)) return false;
+
+        if (query) {
+            const matchesText =
+                sys.systemName.toLowerCase().includes(query) ||
+                sys.regionName.toLowerCase().includes(query) ||
+                sys.coalition.toLowerCase().includes(query) ||
+                sys.allianceName.toLowerCase().includes(query);
+            if (!matchesText) return false;
+        }
 
         if (admPreset !== "all") {
             if (sys.adm === null) return false;
@@ -555,13 +973,29 @@ function renderTable() {
             if (comparison === 0) {
                 comparison = a.systemName.localeCompare(b.systemName);
             }
+        } else if (sortConfig.key === "timerPriority") {
+            comparison = a.timerInfo.priority - b.timerInfo.priority;
+            if (comparison === 0) {
+                const startA = a.vulnStart ? new Date(a.vulnStart).getTime() : Infinity;
+                const startB = b.vulnStart ? new Date(b.vulnStart).getTime() : Infinity;
+                comparison = startA - startB;
+            }
         } else {
             comparison = a[sortConfig.key].localeCompare(b[sortConfig.key]);
+            if (comparison === 0) {
+                comparison = (a.adm ?? Infinity) - (b.adm ?? Infinity);
+            }
         }
         return sortConfig.direction === "asc" ? comparison : -comparison;
     });
 
+    filteredCache = filtered;
+
     document.getElementById("totalSystems").textContent = filtered.length;
+    document.getElementById("activeCampaignsCount").textContent =
+        filtered.filter(s => s.timerInfo.state.startsWith("campaign")).length;
+    document.getElementById("vulnNowCount").textContent =
+        filtered.filter(s => s.timerInfo.state === "vuln_now").length;
     document.getElementById("totalAlliances").textContent =
         new Set(filtered.map(s => s.allianceId)).size;
 
@@ -574,7 +1008,7 @@ function renderTable() {
     if (filtered.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="3" class="empty">
+                <td colspan="6" class="empty">
                     No matching systems found.
                 </td>
             </tr>
@@ -582,11 +1016,16 @@ function renderTable() {
         return;
     }
 
-    tbody.innerHTML = filtered.map(sys => `
+    tbody.innerHTML = filtered.map(sys => {
+        const dotlanRegion = sys.regionName.replace(/ /g, "_");
+        const dotlanAlliance = sys.allianceName.replace(/ /g, "_");
+        const t = sys.timerInfo;
+
+        return `
         <tr>
             <td>
                 <a
-                    href="https://dotlan.net{encodeURIComponent(sys.systemName)}"
+                    href="https://dotlan.net{encodeURIComponent(sys.systemName)}/"
                     target="_blank"
                     rel="noopener noreferrer"
                 >
@@ -596,7 +1035,21 @@ function renderTable() {
 
             <td>
                 <a
-                    href="https://dotlan.net{encodeURIComponent(sys.allianceName)}"
+                    href="https://dotlan.net{encodeURIComponent(dotlanRegion)}/${encodeURIComponent(sys.systemName)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    ${escapeHTML(sys.regionName)}
+                </a>
+            </td>
+
+            <td>
+                <span class="badge">${escapeHTML(sys.coalition)}</span>
+            </td>
+
+            <td>
+                <a
+                    href="https://dotlan.net{encodeURIComponent(dotlanAlliance)}"
                     target="_blank"
                     rel="noopener noreferrer"
                 >
@@ -607,8 +1060,53 @@ function renderTable() {
             <td class="adm ${getAdmClass(sys.adm)}">
                 ${formatAdm(sys.adm)}
             </td>
+
+            <td>
+                <span class="badge ${t.badgeClass}">${escapeHTML(t.badgeText)}</span>
+                ${t.subText ? `<span class="timer-sub">${escapeHTML(t.subText)}</span>` : ""}
+            </td>
         </tr>
-    `).join("");
+    `}).join("");
+}
+
+function exportCSV() {
+    if (!filteredCache.length) return;
+
+    const headers = [
+        "System",
+        "System ID",
+        "Region",
+        "Coalition",
+        "Alliance",
+        "Alliance ID",
+        "ADM",
+        "Timer Status",
+        "Vulnerable Start (UTC)",
+        "Vulnerable End (UTC)"
+    ];
+
+    const rows = filteredCache.map(s => [
+        `"${s.systemName.replace(/"/g, '""')}"`,
+        s.systemId,
+        `"${s.regionName.replace(/"/g, '""')}"`,
+        `"${s.coalition.replace(/"/g, '""')}"`,
+        `"${s.allianceName.replace(/"/g, '""')}"`,
+        s.allianceId,
+        s.adm !== null ? s.adm : "",
+        `"${s.timerInfo.csvText.replace(/"/g, '""')}"`,
+        s.vulnStart || "",
+        s.vulnEnd || ""
+    ]);
+
+    const csvContent = [headers.join(","), ...rows.map(r => r.join(","))].join("\n");
+    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `eve_sov_timers_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
 }
 
 function escapeHTML(value) {
