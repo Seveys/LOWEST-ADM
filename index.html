@@ -1,10 +1,9 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>EVE Online - ADM Scanner</title>
+<title>EVE Online - Sovereignty & ADM Scanner</title>
 
 <style>
     :root {
@@ -15,6 +14,9 @@
         --muted: #8e9aaa;
         --accent: #e0a83e;
         --green: #64c78a;
+        --yellow: #e0b75d;
+        --orange: #e08244;
+        --red: #e05252;
     }
 
     * {
@@ -62,19 +64,28 @@
         align-items: center;
     }
 
-    input {
+    input, select {
         background: var(--bg);
         color: var(--text);
         border: 1px solid var(--border);
         border-radius: 6px;
         padding: 12px;
         font-size: 14px;
+    }
+
+    input {
         flex: 1;
         min-width: 200px;
     }
 
+    select {
+        min-width: 170px;
+        cursor: pointer;
+    }
+
     button {
         background: var(--accent);
+        color: #10151d;
         border: none;
         padding: 12px 20px;
         border-radius: 6px;
@@ -121,7 +132,7 @@
 
     .status {
         color: var(--muted);
-        margin: 12px 0;
+        margin: 12px 0 0 0;
         font-size: 13px;
     }
 
@@ -141,6 +152,18 @@
         text-transform: uppercase;
         border-bottom: 1px solid var(--border);
         padding: 14px 12px;
+        cursor: pointer;
+        user-select: none;
+    }
+
+    th:hover {
+        color: var(--text);
+    }
+
+    .sort-indicator {
+        display: inline-block;
+        margin-left: 6px;
+        color: var(--accent);
     }
 
     td {
@@ -162,9 +185,13 @@
     }
 
     .adm {
-        color: var(--green);
         font-weight: bold;
     }
+
+    .adm-low { color: var(--green); }
+    .adm-med { color: var(--yellow); }
+    .adm-high { color: var(--orange); }
+    .adm-max { color: var(--red); }
 
     .empty {
         text-align: center;
@@ -196,9 +223,9 @@
 <div class="container">
 
     <header>
-        <h1>⚔ EVE Online ADM Scanner</h1>
+        <h1>⚔ EVE Online Sovereignty & ADM Scanner</h1>
         <div class="subtitle">
-            Find claimed sovereignty systems with the lowest ADM.
+            Scan, filter, and sort all claimed sovereignty systems across New Eden.
         </div>
     </header>
 
@@ -207,11 +234,11 @@
             <input
                 id="allianceId"
                 type="number"
-                placeholder="Alliance ID (leave empty for all alliances)"
+                placeholder="Alliance ID (leave empty for all New Eden)"
             >
 
             <button id="scanButton" onclick="scanSystems()">
-                Scan New Eden
+                Scan All SOV
             </button>
         </div>
 
@@ -223,12 +250,17 @@
     <div class="stats">
         <div class="stat">
             <div class="stat-number" id="totalSystems">0</div>
-            <div class="stat-label">LOW ADM SYSTEMS</div>
+            <div class="stat-label">MATCHING SYSTEMS</div>
         </div>
 
         <div class="stat">
             <div class="stat-number" id="totalAlliances">0</div>
             <div class="stat-label">ALLIANCES</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-number" id="avgAdm">0.0</div>
+            <div class="stat-label">AVERAGE ADM</div>
         </div>
     </div>
 
@@ -238,7 +270,37 @@
             <input
                 id="search"
                 type="text"
-                placeholder="Search systems or alliances..."
+                placeholder="Search system or alliance name..."
+                oninput="renderTable()"
+            >
+
+            <select id="admFilter" onchange="renderTable()">
+                <option value="all">All ADM Levels</option>
+                <option value="1.0">1.0 Only (Lowest)</option>
+                <option value="low">Low (1.0 – 1.9)</option>
+                <option value="med">Medium (2.0 – 3.9)</option>
+                <option value="high">High (4.0 – 6.0)</option>
+            </select>
+
+            <input
+                id="minAdm"
+                type="number"
+                step="0.1"
+                min="1.0"
+                max="6.0"
+                placeholder="Min ADM (e.g. 1.0)"
+                style="max-width: 150px;"
+                oninput="renderTable()"
+            >
+
+            <input
+                id="maxAdm"
+                type="number"
+                step="0.1"
+                min="1.0"
+                max="6.0"
+                placeholder="Max ADM (e.g. 6.0)"
+                style="max-width: 150px;"
                 oninput="renderTable()"
             >
         </div>
@@ -247,16 +309,22 @@
             <table>
                 <thead>
                     <tr>
-                        <th>System</th>
-                        <th>Alliance</th>
-                        <th>ADM</th>
+                        <th onclick="setSort('systemName')">
+                            System <span class="sort-indicator" id="sort-systemName"></span>
+                        </th>
+                        <th onclick="setSort('allianceName')">
+                            Alliance <span class="sort-indicator" id="sort-allianceName"></span>
+                        </th>
+                        <th onclick="setSort('adm')">
+                            ADM <span class="sort-indicator" id="sort-adm">▲</span>
+                        </th>
                     </tr>
                 </thead>
 
                 <tbody id="results">
                     <tr>
                         <td colspan="3" class="empty">
-                            Click Scan New Eden to begin.
+                            Click "Scan All SOV" to begin.
                         </td>
                     </tr>
                 </tbody>
@@ -282,15 +350,17 @@ const HEADERS = {
 };
 
 let systems = [];
+let sortConfig = {
+    key: "adm",
+    direction: "asc"
+};
 
-// Resolve EVE IDs into names
+// Resolve EVE IDs into names in batches of 1000
 async function resolveNames(ids) {
-
     const uniqueIds = [...new Set(ids)];
     const nameMap = {};
 
     for (let i = 0; i < uniqueIds.length; i += 1000) {
-
         const chunk = uniqueIds.slice(i, i + 1000);
 
         const response = await fetch(
@@ -310,7 +380,6 @@ async function resolveNames(ids) {
         }
 
         const data = await response.json();
-
         data.forEach(item => {
             nameMap[item.id] = item.name;
         });
@@ -319,23 +388,14 @@ async function resolveNames(ids) {
     return nameMap;
 }
 
-
-// Main scan
+// Main scan for all claimed sovereignty systems
 async function scanSystems() {
-
     const button = document.getElementById("scanButton");
     const status = document.getElementById("status");
+    const allianceInput = document.getElementById("allianceId").value.trim();
+    const targetAllianceId = allianceInput ? Number(allianceInput) : null;
 
-    const allianceInput =
-        document.getElementById("allianceId").value.trim();
-
-    const targetAllianceId = allianceInput
-        ? Number(allianceInput)
-        : null;
-
-    if (allianceInput &&
-        (!Number.isSafeInteger(targetAllianceId) ||
-         targetAllianceId <= 0)) {
+    if (allianceInput && (!Number.isSafeInteger(targetAllianceId) || targetAllianceId <= 0)) {
         status.textContent = "Please enter a valid alliance ID.";
         return;
     }
@@ -344,96 +404,60 @@ async function scanSystems() {
     button.textContent = "Scanning...";
     systems = [];
 
-    document.getElementById("totalSystems").textContent = "0";
-    document.getElementById("totalAlliances").textContent = "0";
-
     document.getElementById("results").innerHTML = `
         <tr>
-            <td colspan="3" class="empty">Fetching sovereignty data...</td>
+            <td colspan="3" class="empty">Fetching sovereignty map...</td>
         </tr>
     `;
 
     try {
-
         status.textContent = "Downloading sovereignty map...";
 
-        const response = await fetch(
-            `${ESI}/sovereignty/map/`,
-            { headers: HEADERS }
-        );
-
+        const response = await fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS });
         if (!response.ok) {
             throw new Error("Could not download sovereignty map.");
         }
 
         const sovData = await response.json();
 
-        // Find claimed systems with 1.0 ADM
-        const lowestADM = sovData.filter(sys =>
+        // Filter for all claimed systems (or matching target alliance)
+        const claimedSov = sovData.filter(sys =>
             sys.alliance_id !== undefined &&
             sys.alliance_id !== null &&
-            sys.vulnerability_occupancy_level === 1.0 &&
-            (
-                targetAllianceId === null ||
-                sys.alliance_id === targetAllianceId
-            )
+            typeof sys.vulnerability_occupancy_level === "number" &&
+            (targetAllianceId === null || sys.alliance_id === targetAllianceId)
         );
 
-        if (lowestADM.length === 0) {
-
-            status.textContent =
-                "No matching 1.0 ADM systems found.";
-
+        if (claimedSov.length === 0) {
+            status.textContent = "No matching sovereignty systems found.";
             renderTable();
             return;
         }
 
-        status.textContent =
-            `Found ${lowestADM.length} systems. Resolving names...`;
+        status.textContent = `Found ${claimedSov.length} claimed systems. Resolving names...`;
 
-        // Resolve system and alliance names
         const ids = [];
-
-        lowestADM.forEach(sys => {
+        claimedSov.forEach(sys => {
             ids.push(sys.system_id);
             ids.push(sys.alliance_id);
         });
 
         const names = await resolveNames(ids);
 
-        systems = lowestADM.map(sys => ({
+        systems = claimedSov.map(sys => ({
             systemId: sys.system_id,
             allianceId: sys.alliance_id,
-            systemName: names[sys.system_id] ||
-                String(sys.system_id),
-            allianceName: names[sys.alliance_id] ||
-                String(sys.alliance_id),
+            systemName: names[sys.system_id] || String(sys.system_id),
+            allianceName: names[sys.alliance_id] || String(sys.alliance_id),
             adm: sys.vulnerability_occupancy_level
         }));
 
-        // Alphabetical sorting
-        systems.sort((a, b) =>
-            a.systemName.localeCompare(b.systemName)
-        );
-
-        // Update statistics
-        document.getElementById("totalSystems").textContent =
-            systems.length;
-
-        document.getElementById("totalAlliances").textContent =
-            new Set(systems.map(s => s.allianceId)).size;
-
-        status.textContent =
-            `Scan complete. Last updated: ${new Date().toLocaleTimeString()}`;
-
+        status.textContent = `Scan complete (${systems.length} total SOV systems loaded). Last updated: ${new Date().toLocaleTimeString()}`;
         renderTable();
 
     } catch (error) {
-
         console.error(error);
-
         status.textContent = "Error: " + error.message;
-
         document.getElementById("results").innerHTML = `
             <tr>
                 <td colspan="3" class="empty">
@@ -441,46 +465,109 @@ async function scanSystems() {
                 </td>
             </tr>
         `;
-
     } finally {
-
         button.disabled = false;
-        button.textContent = "Scan New Eden";
-
+        button.textContent = "Scan All SOV";
     }
 }
 
+// Toggle sorting column and direction
+function setSort(key) {
+    if (sortConfig.key === key) {
+        sortConfig.direction = sortConfig.direction === "asc" ? "desc" : "asc";
+    } else {
+        sortConfig.key = key;
+        sortConfig.direction = "asc";
+    }
 
-// Display results
+    // Update header arrows
+    ["systemName", "allianceName", "adm"].forEach(col => {
+        const el = document.getElementById(`sort-${col}`);
+        if (col === sortConfig.key) {
+            el.textContent = sortConfig.direction === "asc" ? "▲" : "▼";
+        } else {
+            el.textContent = "";
+        }
+    });
+
+    renderTable();
+}
+
+// Color coding based on ADM level
+function getAdmClass(adm) {
+    if (adm <= 1.5) return "adm-low";
+    if (adm < 3.0) return "adm-med";
+    if (adm < 4.5) return "adm-high";
+    return "adm-max";
+}
+
+// Filter, sort, update stats, and render rows
 function renderTable() {
-
     const tbody = document.getElementById("results");
+    const query = document.getElementById("search").value.toLowerCase().trim();
+    const admPreset = document.getElementById("admFilter").value;
+    const minAdmVal = parseFloat(document.getElementById("minAdm").value);
+    const maxAdmVal = parseFloat(document.getElementById("maxAdm").value);
 
-    const query = document.getElementById("search")
-        .value.toLowerCase();
+    const filtered = systems.filter(sys => {
+        // Text search
+        const matchesText =
+            sys.systemName.toLowerCase().includes(query) ||
+            sys.allianceName.toLowerCase().includes(query);
+        if (!matchesText) return false;
 
-    const filtered = systems.filter(sys =>
-        sys.systemName.toLowerCase().includes(query) ||
-        sys.allianceName.toLowerCase().includes(query)
-    );
+        // Preset dropdown filter
+        if (admPreset === "1.0" && sys.adm !== 1.0) return false;
+        if (admPreset === "low" && (sys.adm < 1.0 || sys.adm >= 2.0)) return false;
+        if (admPreset === "med" && (sys.adm < 2.0 || sys.adm >= 4.0)) return false;
+        if (admPreset === "high" && sys.adm < 4.0) return false;
+
+        // Min / Max numeric filters
+        if (!isNaN(minAdmVal) && sys.adm < minAdmVal) return false;
+        if (!isNaN(maxAdmVal) && sys.adm > maxAdmVal) return false;
+
+        return true;
+    });
+
+    // Sort filtered results
+    filtered.sort((a, b) => {
+        let comparison = 0;
+        if (sortConfig.key === "adm") {
+            comparison = a.adm - b.adm;
+            // Secondary alphabetical sort when ADMs tie
+            if (comparison === 0) {
+                comparison = a.systemName.localeCompare(b.systemName);
+            }
+        } else {
+            comparison = a[sortConfig.key].localeCompare(b[sortConfig.key]);
+        }
+        return sortConfig.direction === "asc" ? comparison : -comparison;
+    });
+
+    // Update live summary cards based on filtered view
+    document.getElementById("totalSystems").textContent = filtered.length;
+    document.getElementById("totalAlliances").textContent =
+        new Set(filtered.map(s => s.allianceId)).size;
+
+    const avgAdm = filtered.length > 0
+        ? (filtered.reduce((sum, s) => sum + s.adm, 0) / filtered.length).toFixed(2)
+        : "0.0";
+    document.getElementById("avgAdm").textContent = avgAdm;
 
     if (filtered.length === 0) {
-
         tbody.innerHTML = `
             <tr>
                 <td colspan="3" class="empty">
-                    No matching systems.
+                    No matching systems found.
                 </td>
             </tr>
         `;
-
         return;
     }
 
+    // Format ADM cleanly (e.g. 1.0, 2.5, 4.35)
     tbody.innerHTML = filtered.map(sys => `
-
         <tr>
-
             <td>
                 <a
                     href="https://evemaps.dotlan.net/system/${encodeURIComponent(sys.systemName)}"
@@ -501,25 +588,20 @@ function renderTable() {
                 </a>
             </td>
 
-            <td class="adm">
-                ${sys.adm.toFixed(1)}
+            <td class="adm ${getAdmClass(sys.adm)}">
+                ${Number.isInteger(sys.adm * 10) ? sys.adm.toFixed(1) : sys.adm.toFixed(2)}
             </td>
-
         </tr>
-
     `).join("");
-
 }
 
-
-// Prevent API-provided names from being interpreted as HTML
 function escapeHTML(value) {
     return String(value).replace(/[&<>"']/g, char => ({
         "&": "&amp;",
         "<": "&lt;",
         ">": "&gt;",
         '"': "&quot;",
-        "'": "&#039;"
+        "'": "'"
     })[char]);
 }
 
