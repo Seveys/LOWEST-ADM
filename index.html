@@ -32,7 +32,7 @@
     }
 
     .container {
-        max-width: 1320px;
+        max-width: 1400px;
         margin: auto;
     }
 
@@ -109,6 +109,41 @@
         cursor: wait;
     }
 
+    .status-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin-top: 12px;
+    }
+
+    .status {
+        color: var(--muted);
+        margin: 0;
+        font-size: 13px;
+    }
+
+    .live-indicator {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        font-size: 12px;
+        color: var(--muted);
+    }
+
+    .live-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--muted);
+    }
+
+    .live-dot.active {
+        background: var(--green);
+        box-shadow: 0 0 6px var(--green);
+    }
+
     .stats {
         display: flex;
         gap: 15px;
@@ -143,12 +178,6 @@
         color: var(--muted);
         font-size: 12px;
         margin-top: 5px;
-    }
-
-    .status {
-        color: var(--muted);
-        margin: 12px 0 0 0;
-        font-size: 13px;
     }
 
     .table-wrap {
@@ -238,6 +267,12 @@
         margin-top: 4px;
     }
 
+    .entosis-main {
+        font-weight: bold;
+        color: var(--text);
+        white-space: nowrap;
+    }
+
     .adm {
         font-weight: bold;
     }
@@ -280,7 +315,7 @@
     <header>
         <h1>⚔ EVE Online Sovereignty, ADM & Timer Scanner</h1>
         <div class="subtitle">
-            Live claimed sovereignty across New Eden with Region, Coalition, ADM, Vulnerability Windows, and active Entosis campaigns.
+            Live claimed sovereignty across New Eden with ADM, estimated Entosis reinforcement times, Vulnerability Windows, and active campaigns.
         </div>
     </header>
 
@@ -301,8 +336,14 @@
             </button>
         </div>
 
-        <div class="status" id="status">
-            Ready to scan EVE Online sovereignty data.
+        <div class="status-row">
+            <div class="status" id="status">
+                Ready to scan EVE Online sovereignty data.
+            </div>
+            <div class="live-indicator" id="liveTimerBadge">
+                <span class="live-dot" id="liveDot"></span>
+                <span id="liveTimerText">Countdown idle</span>
+            </div>
         </div>
     </div>
 
@@ -408,15 +449,18 @@
                         <th onclick="setSort('adm')">
                             ADM <span class="sort-indicator" id="sort-adm">▲</span>
                         </th>
+                        <th onclick="setSort('adm')">
+                            Est. Entosis Time <span class="sort-indicator" id="sort-entosis"></span>
+                        </th>
                         <th onclick="setSort('timerPriority')">
-                            Entosis / Vulnerability Window (EVE UTC) <span class="sort-indicator" id="sort-timerPriority"></span>
+                            Vulnerability / Campaign (EVE UTC) <span class="sort-indicator" id="sort-timerPriority"></span>
                         </th>
                     </tr>
                 </thead>
 
                 <tbody id="results">
                     <tr>
-                        <td colspan="6" class="empty">
+                        <td colspan="7" class="empty">
                             Click "Scan All SOV" to begin.
                         </td>
                     </tr>
@@ -436,7 +480,7 @@
 
 <script>
 
-const ESI = "https://esi.evetech.net/latest";
+const ESI = "https://evetech.net";
 const CACHE_KEY = "eve_sov_region_cache_v1";
 
 // Major Null-Sec Coalition Alliance IDs
@@ -493,10 +537,44 @@ const CAMPAIGN_EVENT_LABELS = {
 
 let systems = [];
 let filteredCache = [];
+let countdownIntervalId = null;
 let sortConfig = {
     key: "adm",
     direction: "asc"
 };
+
+function startLiveCountdownLoop() {
+    stopLiveCountdownLoop();
+    const dot = document.getElementById("liveDot");
+    const label = document.getElementById("liveTimerText");
+    dot.classList.add("active");
+    label.textContent = "Live countdowns active (updates every 30s locally)";
+
+    countdownIntervalId = setInterval(() => {
+        if (systems.length > 0 && !document.hidden) {
+            renderTable();
+            label.textContent = `Countdowns synced locally at ${new Date().toLocaleTimeString()} (30s interval)`;
+        }
+    }, 30000);
+}
+
+function stopLiveCountdownLoop() {
+    if (countdownIntervalId !== null) {
+        clearInterval(countdownIntervalId);
+        countdownIntervalId = null;
+    }
+    const dot = document.getElementById("liveDot");
+    const label = document.getElementById("liveTimerText");
+    if (dot) dot.classList.remove("active");
+    if (label) label.textContent = "Countdown idle";
+}
+
+// Re-sync countdowns immediately when returning to the browser tab
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && systems.length > 0) {
+        renderTable();
+    }
+});
 
 function getCoalition(allianceId) {
     return ALLIANCE_COALITIONS[allianceId] || "Independent / Other";
@@ -650,11 +728,43 @@ function formatDuration(ms) {
     return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
-// Compute live status from /sovereignty/campaigns/ and /sovereignty/structures/
+function formatMinutesLabel(totalMins) {
+    const rounded = Math.round(totalMins * 10) / 10;
+    if (rounded < 60) {
+        return `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}m`;
+    }
+    const hrs = Math.floor(rounded / 60);
+    const remMins = Math.round(rounded % 60);
+    return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
+// Calculate Entosis reinforcement time from ADM:
+// Capture = 10 min * ADM; Warm-up = 2 min * ADM (T2) or 5 min * ADM (T1)
+function calculateEntosisEstimate(adm) {
+    if (adm === null || typeof adm !== "number" || isNaN(adm)) {
+        return {
+            mainText: "N/A",
+            subText: "",
+            csvText: "N/A"
+        };
+    }
+
+    const captureMins = 10 * adm;
+    const t2WarmupMins = 2 * adm;
+    const t1WarmupMins = 5 * adm;
+
+    const t2TotalMins = t2WarmupMins + captureMins; // 12m * ADM
+    const t1TotalMins = t1WarmupMins + captureMins; // 15m * ADM
+
+    return {
+        mainText: `T2: ${formatMinutesLabel(t2TotalMins)}`,
+        subText: `${formatMinutesLabel(t2WarmupMins)} warm + ${formatMinutesLabel(captureMins)} cap (T1: ${formatMinutesLabel(t1TotalMins)})`,
+        csvText: `T2: ${formatMinutesLabel(t2TotalMins)} (${formatMinutesLabel(t2WarmupMins)} warm + ${formatMinutesLabel(captureMins)} cap) | T1: ${formatMinutesLabel(t1TotalMins)}`
+    };
+}
+
 function evaluateSystemTimer(sys, nowMs) {
-    // 1. Check active or scheduled Entosis campaign first
     if (sys.campaigns && sys.campaigns.length > 0) {
-        // Sort earliest campaign first
         const camp = [...sys.campaigns].sort((a, b) => new Date(a.start_time) - new Date(b.start_time))[0];
         const startMs = new Date(camp.start_time).getTime();
         const eventLabel = CAMPAIGN_EVENT_LABELS[camp.event_type] || camp.event_type || "Entosis Event";
@@ -685,7 +795,6 @@ function evaluateSystemTimer(sys, nowMs) {
         }
     }
 
-    // 2. Check /sovereignty/structures/ vulnerability window
     if (sys.vulnStart && sys.vulnEnd) {
         const startMs = new Date(sys.vulnStart).getTime();
         const endMs = new Date(sys.vulnEnd).getTime();
@@ -733,7 +842,6 @@ function evaluateSystemTimer(sys, nowMs) {
     };
 }
 
-// Main scan for all claimed sovereignty systems + structures + campaigns
 async function scanSystems() {
     const button = document.getElementById("scanButton");
     const exportBtn = document.getElementById("exportButton");
@@ -746,6 +854,7 @@ async function scanSystems() {
         return;
     }
 
+    stopLiveCountdownLoop();
     button.disabled = true;
     exportBtn.disabled = true;
     button.textContent = "Scanning...";
@@ -753,7 +862,7 @@ async function scanSystems() {
 
     document.getElementById("results").innerHTML = `
         <tr>
-            <td colspan="6" class="empty">Fetching sovereignty map, structures, and active campaigns from ESI...</td>
+            <td colspan="7" class="empty">Fetching sovereignty map, structures, and active campaigns from ESI...</td>
         </tr>
     `;
 
@@ -774,7 +883,6 @@ async function scanSystems() {
         const structData = structResp.ok ? await structResp.json() : [];
         const campData = campResp.ok ? await campResp.json() : [];
 
-        // Index structures by solar_system_id (keep earliest/active vulnerability window & ADM)
         const structBySystem = new Map();
         structData.forEach(st => {
             const existing = structBySystem.get(st.solar_system_id);
@@ -795,7 +903,6 @@ async function scanSystems() {
             }
         });
 
-        // Index campaigns by solar_system_id
         const campaignsBySystem = new Map();
         campData.forEach(c => {
             if (!campaignsBySystem.has(c.solar_system_id)) {
@@ -852,6 +959,7 @@ async function scanSystems() {
                 coalition: getCoalition(sys.allianceId),
                 allianceName: names[sys.allianceId] || String(sys.allianceId),
                 adm: sys.adm,
+                entosis: calculateEntosisEstimate(sys.adm),
                 vulnStart: sys.vulnStart,
                 vulnEnd: sys.vulnEnd,
                 campaigns: sys.campaigns
@@ -861,8 +969,9 @@ async function scanSystems() {
         populateFilterDropdowns();
         exportBtn.disabled = false;
 
-        status.textContent = `Scan complete (${systems.length} SOV systems, ${campData.length} active campaigns). Last updated: ${new Date().toLocaleTimeString()}`;
+        status.textContent = `ESI snapshot loaded (${systems.length} SOV systems, ${campData.length} active campaigns) at ${new Date().toLocaleTimeString()}.`;
         renderTable();
+        startLiveCountdownLoop();
 
     } catch (error) {
         console.error(error);
@@ -872,7 +981,7 @@ async function scanSystems() {
         status.textContent = `Error: ${error.message}${hint}`;
         document.getElementById("results").innerHTML = `
             <tr>
-                <td colspan="6" class="empty">
+                <td colspan="7" class="empty">
                     Unable to retrieve ESI data (${escapeHTML(error.message)}).${escapeHTML(hint)}
                 </td>
             </tr>
@@ -1008,7 +1117,7 @@ function renderTable() {
     if (filtered.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="6" class="empty">
+                <td colspan="7" class="empty">
                     No matching systems found.
                 </td>
             </tr>
@@ -1020,12 +1129,13 @@ function renderTable() {
         const dotlanRegion = sys.regionName.replace(/ /g, "_");
         const dotlanAlliance = sys.allianceName.replace(/ /g, "_");
         const t = sys.timerInfo;
+        const e = sys.entosis;
 
         return `
         <tr>
             <td>
                 <a
-                    href="https://dotlan.net{encodeURIComponent(sys.systemName)}/"
+                    href="https://dotlan.net{encodeURIComponent(sys.systemName)}"
                     target="_blank"
                     rel="noopener noreferrer"
                 >
@@ -1062,6 +1172,11 @@ function renderTable() {
             </td>
 
             <td>
+                <span class="entosis-main">${escapeHTML(e.mainText)}</span>
+                ${e.subText ? `<span class="timer-sub">${escapeHTML(e.subText)}</span>` : ""}
+            </td>
+
+            <td>
                 <span class="badge ${t.badgeClass}">${escapeHTML(t.badgeText)}</span>
                 ${t.subText ? `<span class="timer-sub">${escapeHTML(t.subText)}</span>` : ""}
             </td>
@@ -1080,6 +1195,7 @@ function exportCSV() {
         "Alliance",
         "Alliance ID",
         "ADM",
+        "Est. Entosis Time",
         "Timer Status",
         "Vulnerable Start (UTC)",
         "Vulnerable End (UTC)"
@@ -1093,6 +1209,7 @@ function exportCSV() {
         `"${s.allianceName.replace(/"/g, '""')}"`,
         s.allianceId,
         s.adm !== null ? s.adm : "",
+        `"${s.entosis.csvText.replace(/"/g, '""')}"`,
         `"${s.timerInfo.csvText.replace(/"/g, '""')}"`,
         s.vulnStart || "",
         s.vulnEnd || ""
