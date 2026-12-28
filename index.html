@@ -1,0 +1,529 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>EVE Online - ADM Scanner</title>
+
+<style>
+    :root {
+        --bg: #10151d;
+        --panel: #1a2330;
+        --border: #303d4d;
+        --text: #e5eaf0;
+        --muted: #8e9aaa;
+        --accent: #e0a83e;
+        --green: #64c78a;
+    }
+
+    * {
+        box-sizing: border-box;
+    }
+
+    body {
+        margin: 0;
+        padding: 30px 16px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: Arial, sans-serif;
+    }
+
+    .container {
+        max-width: 1050px;
+        margin: auto;
+    }
+
+    header {
+        margin-bottom: 25px;
+    }
+
+    h1 {
+        color: var(--accent);
+        margin-bottom: 8px;
+    }
+
+    .subtitle {
+        color: var(--muted);
+    }
+
+    .panel {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 20px;
+    }
+
+    .controls {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        align-items: center;
+    }
+
+    input {
+        background: var(--bg);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 12px;
+        font-size: 14px;
+        flex: 1;
+        min-width: 200px;
+    }
+
+    button {
+        background: var(--accent);
+        border: none;
+        padding: 12px 20px;
+        border-radius: 6px;
+        cursor: pointer;
+        font-weight: bold;
+    }
+
+    button:hover {
+        opacity: 0.85;
+    }
+
+    button:disabled {
+        opacity: 0.5;
+        cursor: wait;
+    }
+
+    .stats {
+        display: flex;
+        gap: 15px;
+        margin-bottom: 20px;
+        flex-wrap: wrap;
+    }
+
+    .stat {
+        background: var(--panel);
+        border: 1px solid var(--border);
+        padding: 15px 20px;
+        border-radius: 8px;
+        flex: 1;
+        min-width: 150px;
+    }
+
+    .stat-number {
+        font-size: 26px;
+        font-weight: bold;
+        color: var(--accent);
+    }
+
+    .stat-label {
+        color: var(--muted);
+        font-size: 12px;
+        margin-top: 5px;
+    }
+
+    .status {
+        color: var(--muted);
+        margin: 12px 0;
+        font-size: 13px;
+    }
+
+    .table-wrap {
+        overflow-x: auto;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+    }
+
+    th {
+        color: var(--muted);
+        font-size: 12px;
+        text-transform: uppercase;
+        border-bottom: 1px solid var(--border);
+        padding: 14px 12px;
+    }
+
+    td {
+        padding: 14px 12px;
+        border-bottom: 1px solid var(--border);
+    }
+
+    tr:hover td {
+        background: rgba(255,255,255,0.025);
+    }
+
+    a {
+        color: #e0b75d;
+        text-decoration: none;
+    }
+
+    a:hover {
+        text-decoration: underline;
+    }
+
+    .adm {
+        color: var(--green);
+        font-weight: bold;
+    }
+
+    .empty {
+        text-align: center;
+        color: var(--muted);
+        padding: 35px;
+    }
+
+    footer {
+        color: var(--muted);
+        text-align: center;
+        font-size: 12px;
+        margin-top: 30px;
+    }
+
+    @media(max-width: 600px) {
+        body {
+            padding: 18px 10px;
+        }
+
+        .panel {
+            padding: 12px;
+        }
+    }
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+    <header>
+        <h1>⚔ EVE Online ADM Scanner</h1>
+        <div class="subtitle">
+            Find claimed sovereignty systems with the lowest ADM.
+        </div>
+    </header>
+
+    <div class="panel">
+        <div class="controls">
+            <input
+                id="allianceId"
+                type="number"
+                placeholder="Alliance ID (leave empty for all alliances)"
+            >
+
+            <button id="scanButton" onclick="scanSystems()">
+                Scan New Eden
+            </button>
+        </div>
+
+        <div class="status" id="status">
+            Ready to scan EVE Online sovereignty data.
+        </div>
+    </div>
+
+    <div class="stats">
+        <div class="stat">
+            <div class="stat-number" id="totalSystems">0</div>
+            <div class="stat-label">LOW ADM SYSTEMS</div>
+        </div>
+
+        <div class="stat">
+            <div class="stat-number" id="totalAlliances">0</div>
+            <div class="stat-label">ALLIANCES</div>
+        </div>
+    </div>
+
+    <div class="panel">
+
+        <div class="controls" style="margin-bottom:15px">
+            <input
+                id="search"
+                type="text"
+                placeholder="Search systems or alliances..."
+                oninput="renderTable()"
+            >
+        </div>
+
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>System</th>
+                        <th>Alliance</th>
+                        <th>ADM</th>
+                    </tr>
+                </thead>
+
+                <tbody id="results">
+                    <tr>
+                        <td colspan="3" class="empty">
+                            Click Scan New Eden to begin.
+                        </td>
+                    </tr>
+                </tbody>
+            </table>
+        </div>
+
+    </div>
+
+    <footer>
+        Data provided by CCP Games EVE Swagger Interface (ESI).
+        <br>
+        Not affiliated with or endorsed by CCP Games.
+    </footer>
+
+</div>
+
+<script>
+
+const ESI = "https://esi.evetech.net/latest";
+
+const HEADERS = {
+    "Accept": "application/json"
+};
+
+let systems = [];
+
+// Resolve EVE IDs into names
+async function resolveNames(ids) {
+
+    const uniqueIds = [...new Set(ids)];
+    const nameMap = {};
+
+    for (let i = 0; i < uniqueIds.length; i += 1000) {
+
+        const chunk = uniqueIds.slice(i, i + 1000);
+
+        const response = await fetch(
+            `${ESI}/universe/names/`,
+            {
+                method: "POST",
+                headers: {
+                    ...HEADERS,
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(chunk)
+            }
+        );
+
+        if (!response.ok) {
+            throw new Error("Failed to resolve EVE names.");
+        }
+
+        const data = await response.json();
+
+        data.forEach(item => {
+            nameMap[item.id] = item.name;
+        });
+    }
+
+    return nameMap;
+}
+
+
+// Main scan
+async function scanSystems() {
+
+    const button = document.getElementById("scanButton");
+    const status = document.getElementById("status");
+
+    const allianceInput =
+        document.getElementById("allianceId").value.trim();
+
+    const targetAllianceId = allianceInput
+        ? Number(allianceInput)
+        : null;
+
+    if (allianceInput &&
+        (!Number.isSafeInteger(targetAllianceId) ||
+         targetAllianceId <= 0)) {
+        status.textContent = "Please enter a valid alliance ID.";
+        return;
+    }
+
+    button.disabled = true;
+    button.textContent = "Scanning...";
+    systems = [];
+
+    document.getElementById("totalSystems").textContent = "0";
+    document.getElementById("totalAlliances").textContent = "0";
+
+    document.getElementById("results").innerHTML = `
+        <tr>
+            <td colspan="3" class="empty">Fetching sovereignty data...</td>
+        </tr>
+    `;
+
+    try {
+
+        status.textContent = "Downloading sovereignty map...";
+
+        const response = await fetch(
+            `${ESI}/sovereignty/map/`,
+            { headers: HEADERS }
+        );
+
+        if (!response.ok) {
+            throw new Error("Could not download sovereignty map.");
+        }
+
+        const sovData = await response.json();
+
+        // Find claimed systems with 1.0 ADM
+        const lowestADM = sovData.filter(sys =>
+            sys.alliance_id !== undefined &&
+            sys.alliance_id !== null &&
+            sys.vulnerability_occupancy_level === 1.0 &&
+            (
+                targetAllianceId === null ||
+                sys.alliance_id === targetAllianceId
+            )
+        );
+
+        if (lowestADM.length === 0) {
+
+            status.textContent =
+                "No matching 1.0 ADM systems found.";
+
+            renderTable();
+            return;
+        }
+
+        status.textContent =
+            `Found ${lowestADM.length} systems. Resolving names...`;
+
+        // Resolve system and alliance names
+        const ids = [];
+
+        lowestADM.forEach(sys => {
+            ids.push(sys.system_id);
+            ids.push(sys.alliance_id);
+        });
+
+        const names = await resolveNames(ids);
+
+        systems = lowestADM.map(sys => ({
+            systemId: sys.system_id,
+            allianceId: sys.alliance_id,
+            systemName: names[sys.system_id] ||
+                String(sys.system_id),
+            allianceName: names[sys.alliance_id] ||
+                String(sys.alliance_id),
+            adm: sys.vulnerability_occupancy_level
+        }));
+
+        // Alphabetical sorting
+        systems.sort((a, b) =>
+            a.systemName.localeCompare(b.systemName)
+        );
+
+        // Update statistics
+        document.getElementById("totalSystems").textContent =
+            systems.length;
+
+        document.getElementById("totalAlliances").textContent =
+            new Set(systems.map(s => s.allianceId)).size;
+
+        status.textContent =
+            `Scan complete. Last updated: ${new Date().toLocaleTimeString()}`;
+
+        renderTable();
+
+    } catch (error) {
+
+        console.error(error);
+
+        status.textContent = "Error: " + error.message;
+
+        document.getElementById("results").innerHTML = `
+            <tr>
+                <td colspan="3" class="empty">
+                    Unable to retrieve ESI data. Please try again.
+                </td>
+            </tr>
+        `;
+
+    } finally {
+
+        button.disabled = false;
+        button.textContent = "Scan New Eden";
+
+    }
+}
+
+
+// Display results
+function renderTable() {
+
+    const tbody = document.getElementById("results");
+
+    const query = document.getElementById("search")
+        .value.toLowerCase();
+
+    const filtered = systems.filter(sys =>
+        sys.systemName.toLowerCase().includes(query) ||
+        sys.allianceName.toLowerCase().includes(query)
+    );
+
+    if (filtered.length === 0) {
+
+        tbody.innerHTML = `
+            <tr>
+                <td colspan="3" class="empty">
+                    No matching systems.
+                </td>
+            </tr>
+        `;
+
+        return;
+    }
+
+    tbody.innerHTML = filtered.map(sys => `
+
+        <tr>
+
+            <td>
+                <a
+                    href="https://evemaps.dotlan.net/system/${encodeURIComponent(sys.systemName)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    ${escapeHTML(sys.systemName)}
+                </a>
+            </td>
+
+            <td>
+                <a
+                    href="https://evemaps.dotlan.net/alliance/${encodeURIComponent(sys.allianceName)}"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                >
+                    ${escapeHTML(sys.allianceName)}
+                </a>
+            </td>
+
+            <td class="adm">
+                ${sys.adm.toFixed(1)}
+            </td>
+
+        </tr>
+
+    `).join("");
+
+}
+
+
+// Prevent API-provided names from being interpreted as HTML
+function escapeHTML(value) {
+    return String(value).replace(/[&<>"']/g, char => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#039;"
+    })[char]);
+}
+
+</script>
+
+</body>
+</html>
