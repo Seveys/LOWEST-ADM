@@ -344,7 +344,7 @@
 
 <script>
 
-const ESI = "https://evetech.net";
+const ESI = "https://esi.evetech.net/latest";
 
 const HEADERS = {
     "Accept": "application/json"
@@ -358,7 +358,7 @@ let sortConfig = {
 
 // Resolve EVE IDs into names in batches of 1000
 async function resolveNames(ids) {
-    const uniqueIds = [...new Set(ids)];
+    const uniqueIds = [...new Set(ids)].filter(id => Number.isInteger(id) && id > 0);
     const nameMap = {};
 
     for (let i = 0; i < uniqueIds.length; i += 1000) {
@@ -377,7 +377,7 @@ async function resolveNames(ids) {
         );
 
         if (!response.ok) {
-            throw new Error("Failed to resolve EVE names.");
+            throw new Error(`Failed to resolve EVE names (HTTP ${response.status}).`);
         }
 
         const data = await response.json();
@@ -389,36 +389,42 @@ async function resolveNames(ids) {
     return nameMap;
 }
 
-// Fetch from Equinox /sovereignty/systems/ first, fallback to /sovereignty/map/
+// Fetch /sovereignty/map/ and /sovereignty/structures/ in parallel so no claimed systems or ADMs are missed
 async function fetchSovereigntyData() {
-    const equinoxResp = await fetch(`${ESI}/sovereignty/systems/`, { headers: HEADERS });
-    if (equinoxResp.ok) {
-        const data = await equinoxResp.json();
-        return data.map(sys => {
-            const admObj = sys.activity_defense_multiplier;
-            const admVal = typeof admObj === "number"
-                ? admObj
-                : (admObj && typeof admObj.total === "number" ? admObj.total : null);
-            return {
-                systemId: sys.system_id,
-                allianceId: sys.alliance_id ?? sys.owner?.alliance_id ?? null,
-                adm: admVal
-            };
+    const [mapResp, structResp] = await Promise.all([
+        fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS }),
+        fetch(`${ESI}/sovereignty/structures/`, { headers: HEADERS })
+    ]);
+
+    if (!mapResp.ok) {
+        throw new Error(`ESI /sovereignty/map/ returned HTTP ${mapResp.status}.`);
+    }
+
+    const mapData = await mapResp.json();
+    const structAdmBySystem = new Map();
+
+    if (structResp.ok) {
+        const structData = await structResp.json();
+        structData.forEach(st => {
+            if (typeof st.vulnerability_occupancy_level === "number") {
+                structAdmBySystem.set(st.solar_system_id, st.vulnerability_occupancy_level);
+            }
         });
     }
 
-    const legacyResp = await fetch(`${ESI}/sovereignty/map/`, { headers: HEADERS });
-    if (!legacyResp.ok) {
-        throw new Error("Could not download sovereignty data from ESI.");
-    }
-    const legacyData = await legacyResp.json();
-    return legacyData.map(sys => ({
-        systemId: sys.system_id,
-        allianceId: sys.alliance_id ?? null,
-        adm: typeof sys.vulnerability_occupancy_level === "number"
-            ? sys.vulnerability_occupancy_level
-            : null
-    }));
+    return mapData
+        .filter(sys => sys.alliance_id != null)
+        .map(sys => {
+            const adm = typeof sys.vulnerability_occupancy_level === "number"
+                ? sys.vulnerability_occupancy_level
+                : (structAdmBySystem.get(sys.system_id) ?? null);
+
+            return {
+                systemId: sys.system_id,
+                allianceId: sys.alliance_id,
+                adm: adm
+            };
+        });
 }
 
 // Main scan for all claimed sovereignty systems
@@ -439,23 +445,21 @@ async function scanSystems() {
 
     document.getElementById("results").innerHTML = `
         <tr>
-            <td colspan="3" class="empty">Fetching sovereignty data...</td>
+            <td colspan="3" class="empty">Fetching sovereignty data from ESI...</td>
         </tr>
     `;
 
     try {
-        status.textContent = "Downloading sovereignty data...";
+        status.textContent = "Downloading sovereignty map & structures...";
 
         const rawSov = await fetchSovereigntyData();
 
-        // Include all claimed systems even if ADM is null/missing
         const claimedSov = rawSov.filter(sys =>
-            sys.allianceId !== null &&
-            (targetAllianceId === null || sys.allianceId === targetAllianceId)
+            targetAllianceId === null || sys.allianceId === targetAllianceId
         );
 
         if (claimedSov.length === 0) {
-            status.textContent = "No claimed sovereignty systems found.";
+            status.textContent = "No claimed sovereignty systems found for that filter.";
             renderTable();
             return;
         }
@@ -487,7 +491,7 @@ async function scanSystems() {
         document.getElementById("results").innerHTML = `
             <tr>
                 <td colspan="3" class="empty">
-                    Unable to retrieve ESI data. Please try again.
+                    Unable to retrieve ESI data (${escapeHTML(error.message)}).
                 </td>
             </tr>
         `;
